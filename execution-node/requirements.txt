@@ -1,0 +1,28 @@
+# HTTP & async
+httpx==0.27.0
+aiohttp==3.9.5
+asyncio==3.4.3
+
+# LLM
+ollama==0.2.1
+
+# Config & validation
+pydantic==2.7.1
+pydantic-settings==2.2.1
+python-dotenv==1.0.1
+
+# Logging
+structlog==24.1.0
+
+# System monitoring
+psutil==5.9.8
+
+# Retry logic
+tenacity==8.3.0
+
+# Supervisor process management (system install via apt)
+# supervisor==4.2.0
+
+# Testing
+pytest==8.2.0
+pytest-asyncio==0.23.7

@@ -1,0 +1,93 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --volt: #c8ff47;
+    --ice: #7bbfff;
+    --ember: #ff6b24;
+    --jade: #23e87a;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  ::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #1c2d42;
+    border-radius: 2px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #243856;
+  }
+
+  ::selection {
+    background: rgba(200, 255, 71, 0.2);
+    color: #c8ff47;
+  }
+}
+
+@layer components {
+  /* ── Panel cards ── */
+  .panel {
+    @apply bg-obsidian-900 border border-obsidian-700 rounded-xl;
+    box-shadow: 0 1px 0 rgba(255,255,255,0.04), inset 0 1px 0 rgba(255,255,255,0.03);
+  }
+
+  .panel-sm {
+    @apply bg-obsidian-800 border border-obsidian-700 rounded-lg;
+  }
+
+  /* ── Status badges ── */
+  .badge-running   { @apply bg-ice-500/10 text-ice-400 border border-ice-500/20; }
+  .badge-completed { @apply bg-jade-500/10 text-jade-400 border border-jade-500/20; }
+  .badge-failed    { @apply bg-ember-500/10 text-ember-400 border border-ember-500/20; }
+  .badge-pending   { @apply bg-obsidian-700/60 text-obsidian-500 border border-obsidian-600; }
+  .badge-idle      { @apply bg-obsidian-700/40 text-slate-500 border border-obsidian-600/50; }
+
+  /* ── Volt button (primary CTA) ── */
+  .btn-volt {
+    @apply bg-volt-400 text-obsidian-950 font-display font-bold text-sm
+           px-4 py-2 rounded-lg transition-all duration-150
+           hover:bg-volt-500 hover:shadow-volt active:scale-95;
+  }
+
+  .btn-ghost {
+    @apply bg-transparent border border-obsidian-700 text-slate-400 text-sm
+           px-4 py-2 rounded-lg transition-all duration-150
+           hover:border-obsidian-600 hover:text-white active:scale-95;
+  }
+
+  /* ── Terminal / mono text ── */
+  .terminal {
+    @apply font-mono text-xs text-jade-400 bg-obsidian-950
+           border border-obsidian-700 rounded-lg p-3;
+  }
+
+  /* ── Metric card ── */
+  .metric-card {
+    @apply panel p-5 flex flex-col gap-1;
+  }
+
+  .metric-value {
+    @apply font-display text-3xl font-bold tracking-tight text-white;
+  }
+
+  .metric-label {
+    @apply font-sans text-xs text-slate-500 uppercase tracking-widest;
+  }
+
+  /* ── Animated cursor ── */
+  .cursor::after {
+    content: '▋';
+    @apply animate-blink text-volt-400;
+  }
+}

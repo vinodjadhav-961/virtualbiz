@@ -1,0 +1,272 @@
+name: VirtualBiz CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "20"
+
+jobs:
+  # ────────────────────────────────────────────────────────────────────────────
+  # 1. Backend tests (control plane)
+  # ────────────────────────────────────────────────────────────────────────────
+  backend-tests:
+    name: Backend Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: vbiz
+          POSTGRES_PASSWORD: vbizpass
+          POSTGRES_DB: virtualbiz_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 10s --health-retries 5
+
+    defaults:
+      run:
+        working-directory: control-plane
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: control-plane/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt pytest-asyncio httpx aiosqlite
+
+      - name: Run linting (ruff)
+        run: |
+          pip install ruff
+          ruff check app/ tests/ --select=E,F,W --ignore=E501
+
+      - name: Run type checking (mypy)
+        run: |
+          pip install mypy
+          mypy app/ --ignore-missing-imports --no-strict-optional
+        continue-on-error: true  # non-blocking in CI for now
+
+      - name: Run tests with coverage
+        env:
+          SECRET_KEY: "ci-test-secret-key-32-bytes-min!!"
+          ENCRYPTION_KEY: "Oy_yiQjVygHRCvZBzL3FPDXHKU9Ei0qqsW1kDAzgDR4="
+          DATABASE_URL: "postgresql+asyncpg://vbiz:vbizpass@localhost:5432/virtualbiz_test"
+          REDIS_URL: "redis://localhost:6379/0"
+          CELERY_BROKER_URL: "redis://localhost:6379/1"
+          TESTING: "true"
+        run: |
+          pip install pytest-cov
+          pytest tests/ -v \
+            --cov=app \
+            --cov-report=xml \
+            --cov-report=term-missing \
+            --cov-fail-under=70
+
+      - name: Upload coverage report
+        uses: codecov/codecov-action@v4
+        if: always()
+        with:
+          file: control-plane/coverage.xml
+          flags: backend
+
+      - name: Check migration chain integrity
+        env:
+          DATABASE_URL: "postgresql+asyncpg://vbiz:vbizpass@localhost:5432/virtualbiz_test"
+        run: |
+          alembic upgrade head
+          alembic downgrade base
+          alembic upgrade head
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # 2. Execution node tests
+  # ────────────────────────────────────────────────────────────────────────────
+  node-tests:
+    name: Execution Node Tests
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: execution-node
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: execution-node/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt pytest pytest-asyncio
+
+      - name: Lint
+        run: |
+          pip install ruff
+          ruff check node/ tests/ --select=E,F --ignore=E501
+
+      - name: Run tests
+        env:
+          NODE_ID: "00000000-0000-0000-0000-000000000000"
+          NODE_TOKEN: "test-token-for-ci"
+          CONTROL_PLANE_URL: "http://localhost:8000/api/v1"
+        run: pytest tests/ -v
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # 3. Frontend build check
+  # ────────────────────────────────────────────────────────────────────────────
+  frontend-build:
+    name: Frontend Build
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript type check
+        run: npx tsc --noEmit
+
+      - name: Build
+        run: npm run build
+        env:
+          VITE_API_URL: /api/v1
+
+      - name: Check bundle size
+        run: |
+          BUILD_SIZE=$(du -sm dist | cut -f1)
+          echo "Bundle size: ${BUILD_SIZE}MB"
+          if [ "$BUILD_SIZE" -gt "10" ]; then
+            echo "⚠️  Bundle exceeds 10MB"
+            exit 1
+          fi
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # 4. Docker build verification
+  # ────────────────────────────────────────────────────────────────────────────
+  docker-build:
+    name: Docker Build Check
+    runs-on: ubuntu-latest
+    needs: [backend-tests, node-tests, frontend-build]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build control plane image
+        uses: docker/build-push-action@v5
+        with:
+          context: control-plane
+          push: false
+          tags: virtualbiz/api:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build execution node image
+        uses: docker/build-push-action@v5
+        with:
+          context: execution-node
+          push: false
+          tags: virtualbiz/node:ci
+
+      - name: Build frontend image
+        uses: docker/build-push-action@v5
+        with:
+          context: frontend
+          push: false
+          tags: virtualbiz/frontend:ci
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # 5. Deploy to production (main branch only)
+  # ────────────────────────────────────────────────────────────────────────────
+  deploy:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    needs: [docker-build]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    environment: production
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push images
+        run: |
+          IMAGE_PREFIX=ghcr.io/${{ github.repository_owner }}/virtualbiz
+          SHA=${{ github.sha }}
+
+          docker buildx build \
+            --push \
+            --tag "${IMAGE_PREFIX}/api:${SHA}" \
+            --tag "${IMAGE_PREFIX}/api:latest" \
+            control-plane/
+
+          docker buildx build \
+            --push \
+            --tag "${IMAGE_PREFIX}/frontend:${SHA}" \
+            --tag "${IMAGE_PREFIX}/frontend:latest" \
+            frontend/
+
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          script: |
+            cd /opt/virtualbiz
+            export IMAGE_TAG=${{ github.sha }}
+            docker compose pull api frontend
+            docker compose up -d api frontend
+            docker compose exec -T api alembic upgrade head
+            docker system prune -f
+            echo "✅ Deployed ${{ github.sha }}"
+
+      - name: Notify deployment
+        if: always()
+        run: |
+          STATUS=${{ job.status }}
+          echo "Deploy status: $STATUS for ${{ github.sha }}"
